@@ -1,12 +1,12 @@
 "use strict";
 
 (() => {
-  const { models, presets, defaults, validate, format, spice } = globalThis.JointspaceModels;
+  const { models, presets, catalog, defaults, validate, format, spice, loadCatalogMotor } = globalThis.JointspaceModels;
   const view = globalThis.JointspaceView;
   const get = (id) => document.getElementById(id);
   const form = get("settings");
   const toggles = [...document.querySelectorAll("[data-mode]")];
-  const vehicleModes = ["arm", "linkage", "differential", "bicycle"];
+  const vehicleModes = ["arm", "linkage", "differential", "bicycle", "omni"];
   const storageKey = "jointspace:v1";
   let project = { version: 1, motion: "arm", mode: "motion", values: {} };
   let result, index = 0, playing = false, animationId, startedAt;
@@ -83,16 +83,53 @@
       loadWorkspace();
     });
     if (key === "motor") {
-      selector("Motor template", [["custom", "Custom / current values"], ["compact", "Compact outrunner · 24 V"],
-        ["servo", "PMSM servo · 48 V"], ["ipm", "Salient PMSM · 48 V"]], "custom", (next) => {
-        if (Object.hasOwn(presets, next)) {
-          project.values.motor = { ...presets[next] };
+      const options = [["custom", "Custom motor"], ...Object.entries(catalog).map(([id, entry]) => [id, entry.name]),
+        ["compact", "Example · compact outrunner"], ["servo", "Example · PMSM servo"], ["ipm", "Example · salient PMSM"]];
+      selector("Motor library", options, values.library, (next) => {
+        try {
+          const prior = readValues(key);
+          project.values.motor = Object.hasOwn(catalog, next)
+            ? { ...loadCatalogMotor(catalog[next], prior), library: next }
+            : { ...(presets[next] || prior), library: "custom" };
           showSettings();
           calculate();
           get("active-selector").value = next;
           get("active-selector").focus();
+        } catch (error) {
+          get("active-selector").value = values.library;
+          notice(error.message);
         }
       });
+      const entry = catalog[values.library];
+      if (entry) {
+        const summary = node("div", undefined, "catalog-card");
+        const link = node("a", "Manufacturer specs");
+        link.href = entry.source;
+        link.target = "_blank";
+        link.rel = "noopener";
+        summary.append(node("strong", entry.name),
+          node("p", entry.kv + " RPM/V · " + entry.kt + " N·m/A peak · " + entry.poles + " pole pairs"),
+          node("p", entry.rMilliohm + " mΩ and " + entry.lMicrohenry + " µH phase-neutral"),
+          node("p", entry.freeAir + " A continuous in free air · " + entry.peak + " A for 3 s"), link,
+          node("p", "The model uses Ld = Lq and derives flux from the published torque constant. The input fields below are editable."));
+        get("selector").append(summary);
+      }
+      if (project.values.omni) {
+        const useSpeed = node("button", "Use peak omni motor RPM");
+        useSpeed.type = "button";
+        useSpeed.addEventListener("click", () => {
+          try {
+            const motorValues = readValues(key);
+            const rpm = models.omni.run(project.values.omni).details.motorRpm;
+            project.values.motor = validate(key, { ...motorValues, rpm: Math.round(rpm * 100) / 100 });
+            showSettings();
+            calculate();
+            notice(["Peak speed transferred from the last omniwheel simulation. Enter the torque for your load separately.", result?.notice].filter(Boolean).join(" "));
+            get("run").focus();
+          } catch (error) { notice(error.message); }
+        });
+        get("selector").append(useSpeed);
+      }
     }
     if (key === "bus") {
       const useMotor = node("button", "Use motor operating point");
@@ -116,7 +153,7 @@
       const fieldset = node("fieldset");
       const row = node("div", undefined, "fields");
       fieldset.append(node("legend", label), row);
-      fields.forEach((field) => {
+      fields.filter((field) => !field.stored).forEach((field) => {
         const caption = node("label", field.label, field.options ? "wide" : "");
         let input;
         if (field.options) input = select(field.options, values[field.key]);
@@ -167,6 +204,8 @@
     get("plot-choice").value = "0";
     get("spice").hidden = activeKey() !== "bus";
     get("model-notes").replaceChildren(node("p", config.assumptions));
+    const guide = get("omni-guide");
+    guide.hidden = activeKey() !== "omni";
     if (config.source) {
       const link = node("a", config.source[0]);
       link.href = config.source[1];
@@ -215,6 +254,9 @@
         + " V/A · Kp q-axis " + format(details.kpQ, 4) + " V/A · Ki both axes " + format(details.ki, 3) + " V/(A·s)."),
       node("p", "Torque constant " + format(details.kt, 4) + " N·m/A peak · Requested voltage " + format(details.volts) + " V / " + format(details.voltageLimit) + " V limit."),
       node("p", "Requested shaft power " + format(details.output) + " W · Estimated DC input " + format(details.power) + " W."));
+      if (Object.hasOwn(catalog, values.library)) {
+        wrap.append(node("p", "Start in current control with Id = 0 A and rotor-position feedback. The library starts with a phase-peak ceiling of 10% of the published free-air rating and a 150 RPM simulation point. Check your controller’s current convention, hardware limits, and calibration procedure before running a motor."));
+      }
     }
     destination.replaceChildren(wrap);
   }
@@ -263,7 +305,8 @@
   function draw() {
     if (!result) return;
     const motion = project.mode === "motion";
-    const plot = configuration().plots[Number(get("plot-choice").value) || 0];
+    const selectedPlot = configuration().plots[Number(get("plot-choice").value) || 0];
+    const plot = { ...selectedPlot, series: selectedPlot.series.filter(([key]) => Object.hasOwn(result.frames[0], key)) };
     if (motion) {
       get("scrub").value = index;
       get("time").textContent = result.frames[index].t.toFixed(2) + " s";
@@ -308,7 +351,6 @@
   form.addEventListener("input", (event) => {
     if (!get("fields").contains(event.target)) return;
     if (event.target.name === "goal") syncConditionalFields();
-    if (activeKey() === "motor") get("active-selector").value = "custom";
     dirty = true;
     get("run").textContent = "Apply & run";
     notice(result ? "Settings changed. Plots and exports use the last simulation until you run again." : "Run the simulation to check the revised settings.");
@@ -340,7 +382,7 @@
     const units = { t: "s", x: "m", y: "m", q1: "deg", q2: "deg", dq1: "deg_s", dq2: "deg_s", crank: "deg",
       rocker: "deg", transmission: "deg", heading: "deg", steer: "deg", left: "rad_s", right: "rad_s", speed: "m_s",
       yaw: "deg_s", id: "A", iq: "A", reference: "A", torque: "Nm", setTorque: "Nm", voltage: "V", limit: "V",
-      source: "A", load: "A" };
+      source: "A", load: "A", forward: "m_s", lateral: "m_s", wheel1: "rpm", wheel2: "rpm", wheel3: "rpm", wheel4: "rpm" };
     const header = keys.map((key) => (key === "t" ? "time" : key) + "_" + units[key]).join(",");
     const rows = result.frames.map((frame) => keys.map((key) => frame[key] ?? "").join(","));
     download("jointspace-" + activeKey() + ".csv", [header, ...rows].join("\n") + "\n", "text/csv");

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { models, presets, defaults, validate, spice } = require("./models");
+const { models, presets, catalog, defaults, validate, spice, loadCatalogMotor } = require("./models");
 
 function near(actual, expected, tolerance = 1e-8) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `Expected ${actual} ≈ ${expected}`);
@@ -62,6 +62,50 @@ test("FOC estimates respect current command clipping, voltage saturation, and ga
   assert.match(saturated.notice, /SVPWM voltage limit/);
   near(saturated.details.bandwidth, p.pwm * 100);
   assert.ok(saturated.frames.every((frame) => frame.reference <= p.current && frame.voltage <= frame.limit + 1e-10));
+});
+
+test("all catalog motors load valid phase data and preserve the selected bus and PWM", () => {
+  for (const [id, entry] of Object.entries(catalog)) {
+    const prior = { ...defaults("motor"), bus: 36, pwm: 12 };
+    const p = validate("motor", { ...loadCatalogMotor(entry, prior), library: id });
+    near(p.resistance * 1000, entry.rMilliohm);
+    near(p.ld * 1000, entry.lMicrohenry);
+    near(p.ld, p.lq);
+    near(p.current, entry.freeAir / 10);
+    near(p.bus, 36);
+    near(p.pwm, 12);
+    near(p.bandwidth, 300);
+    const { details, frames } = models.motor.run(p);
+    near(details.kt, entry.kt);
+    near(frames.at(-1).iq, p.torque / entry.kt, .04);
+  }
+});
+
+test("Kiwi drive strafes with zero heading and signed tangential wheel RPM", () => {
+  const p = { ...defaults("omni"), forward1: 0, forward2: 0, lateral1: .25, lateral2: .25, yaw1: 0, yaw2: 0 };
+  const result = models.omni.run(p);
+  const { x, y, heading, wheel1, wheel2, wheel3, wheel4 } = result.frames.at(-1);
+  const rpm = .25 / p.radius * 60 / (2 * Math.PI);
+  near(x, 0);
+  near(y, p.duration * .25);
+  near(heading, 0);
+  near(wheel1, rpm);
+  near(wheel2, -rpm / 2);
+  near(wheel3, -rpm / 2);
+  near(result.details.motorRpm, rpm * p.ratio);
+  assert.equal(wheel4, undefined);
+});
+
+test("four-wheel X-drive rotates in place and reports when gearing exceeds the motor speed limit", () => {
+  const p = { ...defaults("omni"), layout: "4", forward1: 0, forward2: 0, lateral1: 0, lateral2: 0,
+    yaw1: 60, yaw2: 60, motorLimit: 50 };
+  const result = models.omni.run(p);
+  const frame = result.frames.at(-1);
+  near(frame.x, 0);
+  near(frame.y, 0);
+  near(frame.heading, 360);
+  for (const key of ["wheel1", "wheel2", "wheel3", "wheel4"]) near(frame[key], 10 * p.mount / p.radius);
+  assert.match(result.notice, /exceeds the motor RPM limit/);
 });
 
 test("DC-link model starts discharged, settles to the series drop, and exports component values", () => {

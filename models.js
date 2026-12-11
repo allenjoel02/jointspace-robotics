@@ -135,6 +135,72 @@
       radii.length ? metric("Tightest turn", Math.min(...radii), "m") : ["Tightest turn", "—"]] };
   }
 
+  function omniWheelAngles(layout) {
+    const count = Number(layout);
+    const start = count === 3 ? 0 : Math.PI / 4;
+    return Array.from({ length: count }, (_, index) => start + tau * index / count);
+  }
+
+  function omni(p) {
+    const angles = omniWheelAngles(p.layout);
+    const phase = (number) => {
+      const forward = p["forward" + number];
+      const lateral = p["lateral" + number];
+      const yaw = p["yaw" + number];
+      const wheels = angles.map((angle) =>
+        (-Math.sin(angle) * forward + Math.cos(angle) * lateral + p.mount * rad(yaw)) / p.radius * 60 / tau);
+      return { forward, lateral, yaw, wheels };
+    };
+    const first = phase(1);
+    const second = phase(2);
+    const transition = p.duration * p.switch / 100;
+    const advance = (pose, input, dt) => {
+      const halfTurn = rad(input.yaw) * dt / 2;
+      const factor = dt * (Math.abs(halfTurn) < 1e-9 ? 1 : Math.sin(halfTurn) / halfTurn);
+      const mid = rad(pose.heading) + halfTurn;
+      return {
+        x: pose.x + factor * (input.forward * Math.cos(mid) - input.lateral * Math.sin(mid)),
+        y: pose.y + factor * (input.forward * Math.sin(mid) + input.lateral * Math.cos(mid)),
+        heading: pose.heading + input.yaw * dt,
+      };
+    };
+    const start = { x: 0, y: 0, heading: 0 };
+    const boundary = advance(start, first, transition);
+    const frames = timeSeries(p.duration, (t) => {
+      const initialPhase = t < transition;
+      const { wheels, ...input } = initialPhase ? first : second;
+      const pose = initialPhase ? advance(start, first, t) : advance(boundary, second, t - transition);
+      return { t, ...pose, ...input, ...Object.fromEntries(wheels.map((rpm, i) => ["wheel" + (i + 1), rpm])) };
+    });
+    const peakWheel = Math.max(...[...first.wheels, ...second.wheels].map(Math.abs));
+    const motorRpm = peakWheel * p.ratio;
+    const travel = Math.hypot(first.forward, first.lateral) * transition
+      + Math.hypot(second.forward, second.lateral) * (p.duration - transition);
+    return { frames, details: { motorRpm }, metrics: [
+      metric("Path length", travel, "m"), metric("Final heading", frames.at(-1).heading, "°"),
+      metric("Peak wheel speed", peakWheel, "RPM"), metric("Peak motor speed", motorRpm, "RPM"),
+    ], notice: motorRpm > p.motorLimit ? "The requested motion exceeds the motor RPM limit you entered. Reduce speed or change the gear ratio." : "" };
+  }
+
+  const catalogSource = "https://docs.odriverobotics.com/v/latest/hardware/odrive-motors.html#";
+  const catalog = {
+    d5065: { name: "ODrive D5065 270KV", kv: 270, kt: .031, poles: 7, rMilliohm: 39, lMicrohenry: 16, freeAir: 45, peak: 85, anchor: "d5065-270kv" },
+    d5312s: { name: "ODrive D5312s 330KV", kv: 330, kt: .025, poles: 7, rMilliohm: 37, lMicrohenry: 23, freeAir: 30, peak: 60, anchor: "d5312s-330kv" },
+    d6374: { name: "ODrive D6374 150KV", kv: 150, kt: .055, poles: 7, rMilliohm: 39, lMicrohenry: 24, freeAir: 50, peak: 90, anchor: "d6374-150kv" },
+    m8325s: { name: "ODrive M8325s 100KV", kv: 100, kt: .083, poles: 20, rMilliohm: 24, lMicrohenry: 9.9, freeAir: 40, peak: 80, anchor: "m8325s-100kv" },
+  };
+  for (const entry of Object.values(catalog)) entry.source = catalogSource + entry.anchor;
+
+  function loadCatalogMotor(entry, prior) {
+    const current = entry.freeAir / 10;
+    const inductance = entry.lMicrohenry / 1000;
+    return {
+      ...prior, resistance: entry.rMilliohm / 1000, ld: inductance, lq: inductance,
+      poles: entry.poles, flux: entry.kt / (1.5 * entry.poles),
+      current, rpm: 150, torque: current * entry.kt / 4, bandwidth: Math.min(400, prior.pwm * 25),
+    };
+  }
+
   const presets = {
     compact: { resistance: .18, ld: .17, lq: .17, flux: .008, poles: 7, bus: 24, current: 18, rpm: 1200, torque: .95, pwm: 20, bandwidth: 700 },
     servo: { resistance: .35, ld: .65, lq: .65, flux: .024, poles: 4, bus: 48, current: 16, rpm: 1500, torque: 1.5, pwm: 20, bandwidth: 550 },
@@ -313,11 +379,32 @@
       plots: plots(["Position", "m", ["x", "X"], ["y", "Y"]], ["Heading and steering", "°", ["heading", "Heading"], ["steer", "Steering"]],
         ["Speed", "m/s", ["speed", "Vehicle speed"]], ["Yaw rate", "°/s", ["yaw", "Yaw rate"]]), run: (p) => motionVehicle(p, false),
     },
+    omni: {
+      name: "Omniwheel drive", description: "Drive forward, slide sideways, and turn using independently powered omniwheels.",
+      groups: [
+        group("Chassis", choice("layout", "Wheel layout", "3", [["3", "3 wheels · Kiwi drive"], ["4", "4 wheels · square X-drive"]]),
+          n("mount", "Center to wheel (m)", .18, .025, 10), n("radius", "Wheel radius (m)", .05, .01, 3),
+          n("ratio", "Motor turns per wheel turn", 5, .1, 200), n("motorLimit", "Motor speed limit (RPM)", 3000, 1, 30000)),
+        group("Phase 1", n("forward1", "Forward (m/s)", 0, -10, 10), n("lateral1", "Left (m/s)", .25, -10, 10),
+          n("yaw1", "Turn left (°/s)", 0, -540, 540)),
+        group("Phase 2", n("forward2", "Forward (m/s)", .25, -10, 10), n("lateral2", "Left (m/s)", 0, -10, 10),
+          n("yaw2", "Turn left (°/s)", 25, -540, 540)),
+        group("Timeline", n("switch", "Phase change (%)", 50, 1, 99), duration),
+      ],
+      note: "Positive commands move forward, left, or counterclockwise relative to the robot. Run the default move to see a sideways slide followed by a turn.",
+      assumptions: "Use omniwheels whose driven directions are tangent to the circle through the wheel centers. Wheel 1 is at the front for Kiwi drive and at front-left for X-drive. Other wheels are numbered counterclockwise. The square X-drive places wheels at equal radii, 90° apart. Positive RPM follows the drawn tangent. Ideal geometry excludes traction, acceleration limits, and torque; the RPM estimate alone cannot size a motor.",
+      source: ["Modern Robotics omniwheel kinematics", "https://modernrobotics.northwestern.edu/nu-gm-book-resource/13-2-omnidirectional-wheeled-mobile-robots-part-1-of-2/"],
+      plots: plots(["Wheel speeds", "RPM", ["wheel1", "Wheel 1"], ["wheel2", "Wheel 2"], ["wheel3", "Wheel 3"], ["wheel4", "Wheel 4"]],
+        ["Position", "m", ["x", "X"], ["y", "Y"]], ["Body velocity", "m/s", ["forward", "Forward"], ["lateral", "Left"]],
+        ["Heading", "°", ["heading", "Heading"]]), run: omni,
+    },
     motor: {
       name: "Motor & FOC", description: "Size a three-phase motor drive and simulate its current response.",
       groups: [
-        group("Motor parameters", n("resistance", "Phase Rs (Ω)", .18, .001, 20), n("poles", "Pole pairs", 7, 1, 50, 1),
-          n("ld", "Ld (mH)", .17, .01, 100), n("lq", "Lq (mH)", .17, .01, 100), n("flux", "PM flux (Wb)", .008, .0001, 1)),
+        group("Motor parameters", { ...choice("library", "Library motor", "custom",
+          [["custom", "Custom"], ...Object.entries(catalog).map(([key, entry]) => [key, entry.name])]), stored: true },
+          n("resistance", "Phase Rs (Ω)", .18, .001, 20), n("poles", "Pole pairs", 7, 1, 50, 1),
+          n("ld", "Ld (mH)", .17, .001, 100), n("lq", "Lq (mH)", .17, .001, 100), n("flux", "PM flux (Wb)", .008, .0001, 1)),
         group("Operating point", n("bus", "DC bus (V)", 24, 1, 500), n("current", "Phase peak limit (A)", 18, .1, 500),
           n("rpm", "Motor speed (RPM)", 1200, -30000, 30000), n("torque", "Torque (N·m)", .95, -500, 500)),
         group("Current controller", n("pwm", "PWM (kHz)", 20, 2, 100), n("bandwidth", "Target BW (Hz)", 700, 10, 10000)),
@@ -354,7 +441,7 @@
     }));
   }
 
-  const api = { models, presets, defaults, validate, format, clamp, spice };
+  const api = { models, presets, catalog, defaults, validate, format, clamp, spice, loadCatalogMotor, omniWheelAngles };
   if (typeof module !== "undefined") module.exports = api;
   else globalThis.JointspaceModels = api;
 })();

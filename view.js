@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const { format } = globalThis.JointspaceModels;
+  const { format, omniWheelAngles } = globalThis.JointspaceModels;
   const colors = ["#c2fa81", "#78d8d9", "#f3ba76", "#c2a4f4"];
   const grid = "#2b3c34";
   const labels = "#afc1b4";
@@ -65,9 +65,11 @@
     const { ctx, width, height } = screen;
     const { frames, target, extent } = result;
     const frame = frames[index];
+    const omni = model === "omni";
     const vehicle = model === "bicycle" || model === "differential";
     const locations = frames.flatMap((item) => item.points || [item]).filter(Boolean);
-    const padding = vehicle ? Math.max(values.base || values.track, .1) * .8 : extent * .12;
+    const padding = omni ? Math.max(values.mount * 1.45, .1)
+      : vehicle ? Math.max(values.base || values.track, .1) * .8 : extent * .12;
     const xMin = Math.min(0, ...locations.map(({ x }) => x), target?.x ?? 0) - padding;
     const xMax = Math.max(0, ...locations.map(({ x }) => x), target?.x ?? 0) + padding;
     const yMin = Math.min(0, ...locations.map(({ y }) => y), target?.y ?? 0) - padding;
@@ -96,6 +98,38 @@
       circle(ctx, [x, y], 10, "#172922", colors[1]);
       line(ctx, [[x - 4, y], [x + 4, y]], colors[1]);
       line(ctx, [[x, y - 4], [x, y + 4]], colors[1]);
+    }
+    if (omni) {
+      const heading = frame.heading * Math.PI / 180;
+      const angles = omniWheelAngles(values.layout).map((angle) => angle + heading);
+      const center = map(frame);
+      const mount = values.mount;
+      const world = (angle, radius) =>
+        ({ x: frame.x + radius * Math.cos(angle), y: frame.y + radius * Math.sin(angle) });
+      const chassis = angles.map((angle) => map(world(angle, mount * .86)));
+      ctx.beginPath();
+      ctx.moveTo(...chassis[0]);
+      chassis.slice(1).forEach((corner) => ctx.lineTo(...corner));
+      ctx.closePath();
+      ctx.fillStyle = "#283f28";
+      ctx.fill();
+      line(ctx, [...chassis, chassis[0]], colors[0], 2);
+      line(ctx, [center, map(world(heading, mount * .67))], colors[0], 2);
+      circle(ctx, center, 4, colors[0]);
+      angles.forEach((angle, i) => {
+        const [x, y] = map(world(angle, mount));
+        const size = Math.max(7, Math.min(20, scale * mount * .20));
+        const tangent = [Math.sin(angle), Math.cos(angle)];
+        const start = [x + tangent[0] * size, y + tangent[1] * size];
+        const end = [x - tangent[0] * size, y - tangent[1] * size];
+        line(ctx, [start, end], colors[i], 5);
+        circle(ctx, end, 3, "#eef4ed");
+        const [labelX, labelY] = map(world(angle, mount * 1.22));
+        ctx.textAlign = "center";
+        ctx.fillStyle = colors[i];
+        ctx.fillText("W" + (i + 1), labelX, labelY + 4);
+      });
+      return;
     }
     if (vehicle) {
       const theta = frame.heading * Math.PI / 180;

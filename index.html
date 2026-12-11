@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Planar robotics simulation, motion plotting, and motor-drive sizing.">
   <title>Jointspace · Robotics Workbench</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="models.js"></script>
-  <script defer src="view.js"></script>
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script defer src="models.js?v=2"></script>
+  <script defer src="view.js?v=2"></script>
+  <script defer src="app.js?v=2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -60,6 +60,16 @@
           <canvas id="plot" role="img" aria-label="Time series for the selected simulation quantities"></canvas>
           <div id="legend" class="legend"></div>
         </section>
+        <details class="panel model-notes" id="omni-guide" hidden>
+          <summary>Start your first omniwheel build</summary>
+          <ol>
+            <li>Start with three independently driven omniwheels on a rigid triangular chassis. Mount their rolling directions tangent to the circle through the wheel centers, as drawn in the preview.</li>
+            <li>Enter the wheel radius, distance from the chassis center to each wheel, and gear ratio. Run the sideways move first. Check each wheel’s direction and peak RPM in the plot.</li>
+            <li>Set your payload, top speed, and acceleration targets before choosing a motor. Use wheel RPM to narrow down gear ratios. You also need a torque estimate for your mass, floor, and acceleration.</li>
+            <li>For a first prototype, geared DC motors with encoders and compatible motor drivers are an option. For brushless motors, choose a controller that supports rotor-position feedback and follow its setup guide.</li>
+            <li>Test one wheel at low speed with the chassis lifted. Confirm encoder feedback and direction, then test forward, sideways, and turning commands separately on a clear floor.</li>
+          </ol>
+        </details>
         <details class="panel model-notes"><summary>Model assumptions</summary><div id="model-notes"></div></details>
       </div>
     </div>

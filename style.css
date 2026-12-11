@@ -59,6 +59,13 @@ legend { color: var(--muted); font-size: .875rem; padding: 0 .45rem 0 0; }
 .fields label { display: flex; flex-direction: column; justify-content: end; gap: .26rem; line-height: 1.23; }
 .fields .wide { grid-column: 1 / -1; }
 .setup-note { color: var(--muted); font-size: .875rem; margin: .9rem 0; }
+.catalog-card { margin-top: .65rem; border: 1px solid var(--border); border-radius: 8px; padding: .65rem; color: var(--muted); font-size: .875rem; }
+.catalog-card strong { color: var(--text); }
+.catalog-card p { margin: .32rem 0; }
+.catalog-card a { color: var(--accent); }
+#selector button { margin-top: .55rem; }
+.model-notes ol { padding-inline-start: 1.2rem; margin-block: .6rem .2rem; }
+.model-notes li + li { margin-top: .38rem; }
 .primary { width: 100%; background: var(--accent); color: #182312; border-color: var(--accent); }
 .primary:hover { background: #dbffb3; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .55rem; }
