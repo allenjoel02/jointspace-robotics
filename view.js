@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  const { format, omniWheelAngles } = globalThis.JointspaceModels;
+  const { format } = globalThis.JointspaceModels;
   const colors = ["#c2fa81", "#78d8d9", "#f3ba76", "#c2a4f4"];
   const grid = "#2b3c34";
   const labels = "#afc1b4";
@@ -68,7 +68,9 @@
     const omni = model === "omni";
     const vehicle = model === "bicycle" || model === "differential";
     const locations = frames.flatMap((item) => item.points || [item]).filter(Boolean);
-    const padding = omni ? Math.max(values.mount * 1.45, .1)
+    const geometry = result.geometry;
+    const padding = omni ? Math.max(.1, ...geometry.wheels.map(({ x, y }) => Math.hypot(x, y) * 1.25 + values.radius),
+      Math.hypot(geometry.length || 0, geometry.width || 0) / 2)
       : vehicle ? Math.max(values.base || values.track, .1) * .8 : extent * .12;
     const xMin = Math.min(0, ...locations.map(({ x }) => x), target?.x ?? 0) - padding;
     const xMax = Math.max(0, ...locations.map(({ x }) => x), target?.x ?? 0) + padding;
@@ -101,12 +103,15 @@
     }
     if (omni) {
       const heading = frame.heading * Math.PI / 180;
-      const angles = omniWheelAngles(values.layout).map((angle) => angle + heading);
+      const bodyToWorld = ({ x, y }) => ({
+        x: frame.x + x * Math.cos(heading) - y * Math.sin(heading),
+        y: frame.y + x * Math.sin(heading) + y * Math.cos(heading),
+      });
       const center = map(frame);
-      const mount = values.mount;
-      const world = (angle, radius) =>
-        ({ x: frame.x + radius * Math.cos(angle), y: frame.y + radius * Math.sin(angle) });
-      const chassis = angles.map((angle) => map(world(angle, mount * .86)));
+      const body = geometry.length
+        ? [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([x, y]) => ({ x: x * geometry.length, y: y * geometry.width }))
+        : geometry.wheels.map(({ x, y }) => ({ x: x * .86, y: y * .86 }));
+      const chassis = body.map((corner) => map(bodyToWorld(corner)));
       ctx.beginPath();
       ctx.moveTo(...chassis[0]);
       chassis.slice(1).forEach((corner) => ctx.lineTo(...corner));
@@ -114,17 +119,20 @@
       ctx.fillStyle = "#283f28";
       ctx.fill();
       line(ctx, [...chassis, chassis[0]], colors[0], 2);
-      line(ctx, [center, map(world(heading, mount * .67))], colors[0], 2);
+      line(ctx, [center, map(bodyToWorld({ x: geometry.length ? geometry.length * .35 : values.mount * .67, y: 0 }))], colors[0], 2);
       circle(ctx, center, 4, colors[0]);
-      angles.forEach((angle, i) => {
-        const [x, y] = map(world(angle, mount));
-        const size = Math.max(7, Math.min(20, scale * mount * .20));
-        const tangent = [Math.sin(angle), Math.cos(angle)];
-        const start = [x + tangent[0] * size, y + tangent[1] * size];
-        const end = [x - tangent[0] * size, y - tangent[1] * size];
+      geometry.wheels.forEach((wheel, i) => {
+        const [x, y] = map(bodyToWorld(wheel));
+        const angle = wheel.angle + heading;
+        const size = Math.max(7, Math.min(20, scale * values.radius));
+        const tangent = [Math.cos(angle), -Math.sin(angle)];
+        const start = [x - tangent[0] * size, y - tangent[1] * size];
+        const end = [x + tangent[0] * size, y + tangent[1] * size];
         line(ctx, [start, end], colors[i], 5);
         circle(ctx, end, 3, "#eef4ed");
-        const [labelX, labelY] = map(world(angle, mount * 1.22));
+        const radial = Math.max(Math.hypot(x - center[0], y - center[1]), 1);
+        const labelX = x + (x - center[0]) * 16 / radial;
+        const labelY = y + (y - center[1]) * 16 / radial;
         ctx.textAlign = "center";
         ctx.fillStyle = colors[i];
         ctx.fillText("W" + (i + 1), labelX, labelY + 4);

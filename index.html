@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Planar robotics simulation, motion plotting, and motor-drive sizing.">
   <title>Jointspace · Robotics Workbench</title>
-  <link rel="stylesheet" href="style.css?v=2">
-  <script defer src="models.js?v=2"></script>
-  <script defer src="view.js?v=2"></script>
-  <script defer src="app.js?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script defer src="models.js?v=3"></script>
+  <script defer src="view.js?v=3"></script>
+  <script defer src="sketch.js?v=3"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +40,7 @@
       <div class="main-panel">
         <div class="work-heading">
           <div><h1 id="title">Planar arm</h1><p id="description"></p></div>
-          <div class="exports"><button id="csv">Export CSV</button><button id="spice" hidden>Export SPICE</button></div>
+          <div class="exports"><button id="open-sketch" hidden>Create sketch</button><button id="csv">Export CSV</button><button id="spice" hidden>Export SPICE</button></div>
         </div>
         <div class="metrics" id="metrics"></div>
         <section id="view-panel" class="panel view-panel" aria-labelledby="view-heading">
@@ -74,6 +75,55 @@
       </div>
     </div>
   </main>
+  <dialog id="sketch-dialog" aria-labelledby="sketch-title">
+    <div class="panel-heading">
+      <h2 id="sketch-title">Omniwheel sketch</h2>
+      <button id="close-sketch" type="button" class="quiet">Cancel</button>
+    </div>
+    <form id="sketch-form">
+      <div class="sketch-layout">
+        <div class="sketch-viewport">
+          <canvas id="sketch-canvas" role="img" aria-label="Top view of the chassis and placed omniwheels. Use the wheel fields to edit without a pointer."></canvas>
+          <p>Drag a wheel to move it. Arrows show each wheel’s driven direction. +X is forward and +Y is left.</p>
+        </div>
+        <div class="sketch-controls">
+          <label>Start from a template
+            <select id="sketch-template">
+              <option value="">Select a layout</option>
+              <option value="3">3-wheel Kiwi · 90 mm</option>
+              <option value="4">4-wheel X-drive · 90 mm</option>
+            </select>
+          </label>
+          <fieldset>
+            <legend>Chassis outline</legend>
+            <div class="fields">
+              <label>Length (mm)<input id="sketch-length" type="number" min="20" max="20000" step="any" required></label>
+              <label>Width (mm)<input id="sketch-width" type="number" min="20" max="20000" step="any" required></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Omniwheels</legend>
+            <div class="fields">
+              <label class="wide">Selected wheel<select id="sketch-wheel"></select></label>
+              <label class="wide">Wheel width (mm)<input id="sketch-wheel-width" type="number" min="1" max="500" step="any" required></label>
+              <label>X (mm)<input id="wheel-x" type="number" min="-10000" max="10000" step="any" required></label>
+              <label>Y (mm)<input id="wheel-y" type="number" min="-10000" max="10000" step="any" required></label>
+              <label class="wide">Drive direction (°)<input id="wheel-angle" type="number" min="-360" max="360" step="any" required></label>
+            </div>
+            <div class="sketch-actions">
+              <button type="button" id="tangent-wheel">Aim tangent</button>
+              <button type="button" id="add-wheel">Add wheel</button>
+              <button type="button" id="remove-wheel">Remove wheel</button>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+      <div class="sketch-footer">
+        <p id="sketch-feedback" role="status"></p>
+        <button type="submit" class="primary">Test this sketch</button>
+      </div>
+    </form>
+  </dialog>
   <footer><span>Jointspace</span><span>Project data stays in this browser unless you export it.</span></footer>
 </body>
 </html>

@@ -16,6 +16,8 @@ Jointspace is a static, browser-based workbench for early-stage robot design. Op
 
 Time plots can be exported as CSV. Save and import project JSON to move model settings between browsers. The active simulation and applied inputs are stored locally when browser storage is available.
 
+In **Omniwheel drive**, choose **Create sketch** to place three or four wheels on a rectangular chassis outline. You can drag wheels or enter their center coordinates in millimeters, then adjust their drive directions in degrees. **Test this sketch** applies the geometry immediately to the motion preview and RPM plots. The editor uses the wheel radius from the simulation setup. The sketch is stored with the project.
+
 The motion models use planar geometry and ideal rolling. The omniwheel model estimates speed requirements. It does not calculate motor torque or traction. Use **Use peak omni motor RPM** under Motor & FOC to carry the latest gearing and speed estimate into the drive study.
 
 The motor library cites [ODrive's motor specifications](https://docs.odriverobotics.com/v/latest/hardware/odrive-motors.html) for the exact models it includes. The calculated model uses per-phase resistance, peak phase current, equal d/q inductances where only one inductance is published, and flux inferred from the published torque constant. Library presets load a low-current simulation point and generic bandwidth-based PI gains. Set controller-specific limits and follow the manufacturer's calibration procedure before testing hardware. The circuit uses lumped components and an ideal supply.

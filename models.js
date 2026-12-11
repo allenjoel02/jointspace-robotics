@@ -141,14 +141,81 @@
     return Array.from({ length: count }, (_, index) => start + tau * index / count);
   }
 
+  function sketchTemplate(layout, mountMm) {
+    return {
+      length: Math.round(mountMm * 1.4), width: Math.round(mountMm * 1.4), wheelWidth: 19,
+      wheels: omniWheelAngles(layout).map((angle) => ({
+        x: Math.round(mountMm * Math.cos(angle) * 1000) / 1000,
+        y: Math.round(mountMm * Math.sin(angle) * 1000) / 1000,
+        angle: (deg(angle) + 90) % 360,
+      })),
+    };
+  }
+
+  function validateSketch(sketch) {
+    const inRange = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+    if (!sketch || !inRange(sketch.length, 20, 20000) || !inRange(sketch.width, 20, 20000)
+        || !inRange(sketch.wheelWidth, 1, 500)
+        || !Array.isArray(sketch.wheels) || ![3, 4].includes(sketch.wheels.length)) {
+      throw new Error("Check the chassis size, wheel width, and wheel count. A sketch needs three or four wheels.");
+    }
+    const wheels = sketch.wheels.map((wheel) => {
+      if (!wheel || !inRange(wheel.x, -10000, 10000) || !inRange(wheel.y, -10000, 10000)
+          || !inRange(wheel.angle, -360, 360)) {
+        throw new Error("Check wheel X, Y and direction. Coordinates must be within ±10,000 mm and direction within ±360°.");
+      }
+      return { x: wheel.x, y: wheel.y, angle: wheel.angle };
+    });
+    if (wheels.some((wheel, index) => wheels.slice(0, index).some((other) => distance(wheel, other) < 1))) {
+      throw new Error("Separate the wheel centers before testing the sketch.");
+    }
+    return { length: sketch.length, width: sketch.width, wheelWidth: sketch.wheelWidth, wheels };
+  }
+
+  function omniGeometry(p) {
+    if (p.layout === "custom") {
+      const sketch = validateSketch(p.sketch);
+      return {
+        length: sketch.length / 1000, width: sketch.width / 1000,
+        wheels: sketch.wheels.map(({ x, y, angle }) => ({ x: x / 1000, y: y / 1000, angle: rad(angle) })),
+      };
+    }
+    return {
+      wheels: omniWheelAngles(p.layout).map((angle) =>
+        ({ x: p.mount * Math.cos(angle), y: p.mount * Math.sin(angle), angle: angle + Math.PI / 2 })),
+    };
+  }
+
+  function omniDriveRows(wheels) {
+    const rows = wheels.map(({ x, y, angle }) => {
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      return [dx, dy, x * dy - y * dx];
+    });
+    const scale = Math.max(.001, ...wheels.map(({ x, y }) => Math.hypot(x, y)));
+    const normalized = rows.map(([x, y, yaw]) => [x, y, yaw / scale]);
+    const count = rows.length;
+    let largestDet = 0;
+    // At least one set of three wheel constraints must span forward, sideways, and yaw.
+    for (let skip = 0; skip < count; skip += 1) {
+      const [a, b, c] = count === 3 ? normalized : normalized.filter((_, index) => index !== skip);
+      const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+      largestDet = Math.max(largestDet, Math.abs(det));
+      if (count === 3) break;
+    }
+    if (largestDet < 1e-5) throw new Error("These wheel directions cannot produce independent forward, sideways, and turning motion. Rotate or move a wheel before testing.");
+    return { rows, nearSingular: largestDet < .1 };
+  }
+
   function omni(p) {
-    const angles = omniWheelAngles(p.layout);
+    const geometry = omniGeometry(p);
+    const { rows, nearSingular } = omniDriveRows(geometry.wheels);
     const phase = (number) => {
       const forward = p["forward" + number];
       const lateral = p["lateral" + number];
       const yaw = p["yaw" + number];
-      const wheels = angles.map((angle) =>
-        (-Math.sin(angle) * forward + Math.cos(angle) * lateral + p.mount * rad(yaw)) / p.radius * 60 / tau);
+      const wheels = rows.map(([dx, dy, lever]) =>
+        (dx * forward + dy * lateral + lever * rad(yaw)) / p.radius * 60 / tau);
       return { forward, lateral, yaw, wheels };
     };
     const first = phase(1);
@@ -176,10 +243,13 @@
     const motorRpm = peakWheel * p.ratio;
     const travel = Math.hypot(first.forward, first.lateral) * transition
       + Math.hypot(second.forward, second.lateral) * (p.duration - transition);
-    return { frames, details: { motorRpm }, metrics: [
+    const notices = [];
+    if (motorRpm > p.motorLimit) notices.push("The requested motion exceeds the motor RPM limit you entered. Reduce speed or change the gear ratio.");
+    if (nearSingular) notices.push("This layout is close to losing a direction of motion. Try varying the wheel angles or positions.");
+    return { frames, geometry, details: { motorRpm }, metrics: [
       metric("Path length", travel, "m"), metric("Final heading", frames.at(-1).heading, "°"),
       metric("Peak wheel speed", peakWheel, "RPM"), metric("Peak motor speed", motorRpm, "RPM"),
-    ], notice: motorRpm > p.motorLimit ? "The requested motion exceeds the motor RPM limit you entered. Reduce speed or change the gear ratio." : "" };
+    ], notice: notices.join(" ") };
   }
 
   const catalogSource = "https://docs.odriverobotics.com/v/latest/hardware/odrive-motors.html#";
@@ -382,8 +452,8 @@
     omni: {
       name: "Omniwheel drive", description: "Drive forward, slide sideways, and turn using independently powered omniwheels.",
       groups: [
-        group("Chassis", choice("layout", "Wheel layout", "3", [["3", "3 wheels · Kiwi drive"], ["4", "4 wheels · square X-drive"]]),
-          n("mount", "Center to wheel (m)", .18, .025, 10), n("radius", "Wheel radius (m)", .05, .01, 3),
+        group("Chassis", choice("layout", "Wheel layout", "3", [["3", "3 wheels · Kiwi drive"], ["4", "4 wheels · square X-drive"], ["custom", "Custom sketch"]]),
+          { ...n("mount", "Center to wheel (m)", .18, .025, 10), hiddenWhen: ["layout", "custom"] }, n("radius", "Wheel radius (m)", .05, .01, 3),
           n("ratio", "Motor turns per wheel turn", 5, .1, 200), n("motorLimit", "Motor speed limit (RPM)", 3000, 1, 30000)),
         group("Phase 1", n("forward1", "Forward (m/s)", 0, -10, 10), n("lateral1", "Left (m/s)", .25, -10, 10),
           n("yaw1", "Turn left (°/s)", 0, -540, 540)),
@@ -392,7 +462,7 @@
         group("Timeline", n("switch", "Phase change (%)", 50, 1, 99), duration),
       ],
       note: "Positive commands move forward, left, or counterclockwise relative to the robot. Run the default move to see a sideways slide followed by a turn.",
-      assumptions: "Use omniwheels whose driven directions are tangent to the circle through the wheel centers. Wheel 1 is at the front for Kiwi drive and at front-left for X-drive. Other wheels are numbered counterclockwise. The square X-drive places wheels at equal radii, 90° apart. Positive RPM follows the drawn tangent. Ideal geometry excludes traction, acceleration limits, and torque; the RPM estimate alone cannot size a motor.",
+      assumptions: "Preset wheel drive directions are tangent to the circle through the wheel centers. Custom sketches use the drawn wheel centers and drive directions. Positive RPM follows the arrow on each wheel. Ideal geometry excludes traction, acceleration limits, and torque. The RPM estimate alone cannot size a motor.",
       source: ["Modern Robotics omniwheel kinematics", "https://modernrobotics.northwestern.edu/nu-gm-book-resource/13-2-omnidirectional-wheeled-mobile-robots-part-1-of-2/"],
       plots: plots(["Wheel speeds", "RPM", ["wheel1", "Wheel 1"], ["wheel2", "Wheel 2"], ["wheel3", "Wheel 3"], ["wheel4", "Wheel 4"]],
         ["Position", "m", ["x", "X"], ["y", "Y"]], ["Body velocity", "m/s", ["forward", "Forward"], ["lateral", "Left"]],
@@ -432,16 +502,21 @@
   const defaults = (model) => Object.fromEntries(fields(model).map(({ key, initial }) => [key, initial]));
   function validate(model, values) {
     if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("Model settings must be an object.");
-    return Object.fromEntries(fields(model).map((field) => {
+    const settings = Object.fromEntries(fields(model).map((field) => {
       const value = Object.hasOwn(values, field.key) ? values[field.key] : field.initial;
       const valid = field.options ? field.options.some(([key]) => value === key)
         : Number.isFinite(value) && value >= field.min && value <= field.max && (field.step !== 1 || Number.isInteger(value));
       if (!valid) throw new Error("Check the value for " + field.label + ".");
       return [field.key, value];
     }));
+    if (model === "omni" && (Object.hasOwn(values, "sketch") || settings.layout === "custom")) {
+      settings.sketch = validateSketch(values.sketch);
+    }
+    return settings;
   }
 
-  const api = { models, presets, catalog, defaults, validate, format, clamp, spice, loadCatalogMotor, omniWheelAngles };
+  const api = { models, presets, catalog, defaults, validate, format, clamp, spice, loadCatalogMotor, omniWheelAngles,
+    sketchTemplate, validateSketch, omniGeometry, omniDriveRows };
   if (typeof module !== "undefined") module.exports = api;
   else globalThis.JointspaceModels = api;
 })();

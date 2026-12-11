@@ -156,7 +156,11 @@
       fields.filter((field) => !field.stored).forEach((field) => {
         const caption = node("label", field.label, field.options ? "wide" : "");
         let input;
-        if (field.options) input = select(field.options, values[field.key]);
+        if (field.options) {
+          const options = field.key === "layout" && !values.sketch
+            ? field.options.filter(([value]) => value !== "custom") : field.options;
+          input = select(options, values[field.key]);
+        }
         else {
           input = node("input");
           input.type = "number";
@@ -178,9 +182,12 @@
   }
 
   function syncConditionalFields() {
-    configuration().groups.flatMap(({ fields }) => fields).filter(({ when }) => when).forEach(({ key, when }) => {
+    configuration().groups.flatMap(({ fields }) => fields).filter((field) => field.when || field.hiddenWhen)
+      .forEach(({ key, when, hiddenWhen }) => {
       const input = form.elements.namedItem(key);
-      const shown = form.elements.namedItem(when[0]).value === when[1];
+      const [control, value] = when || hiddenWhen;
+      const match = form.elements.namedItem(control).value === value;
+      const shown = when ? match : !match;
       input.disabled = !shown;
       input.closest("label").hidden = !shown;
     });
@@ -203,6 +210,7 @@
     get("plot-choice").replaceChildren(...select(options, "0").children);
     get("plot-choice").value = "0";
     get("spice").hidden = activeKey() !== "bus";
+    get("open-sketch").hidden = activeKey() !== "omni";
     get("model-notes").replaceChildren(node("p", config.assumptions));
     const guide = get("omni-guide");
     guide.hidden = activeKey() !== "omni";
@@ -281,6 +289,7 @@
       result = null;
       notice(error.message);
     }
+    if (key === "omni") get("open-sketch").textContent = valuesFor(key).layout === "custom" ? "Edit sketch" : "Create sketch";
     dirty = false;
     get("run").textContent = "Run simulation";
     const motion = project.mode === "motion";
@@ -350,7 +359,7 @@
   form.addEventListener("submit", (event) => { event.preventDefault(); calculate(); });
   form.addEventListener("input", (event) => {
     if (!get("fields").contains(event.target)) return;
-    if (event.target.name === "goal") syncConditionalFields();
+    if (["goal", "layout"].includes(event.target.name)) syncConditionalFields();
     dirty = true;
     get("run").textContent = "Apply & run";
     notice(result ? "Settings changed. Plots and exports use the last simulation until you run again." : "Run the simulation to check the revised settings.");
@@ -360,6 +369,16 @@
     project.mode = button.dataset.mode;
     loadWorkspace();
   }));
+  get("open-sketch").addEventListener("click", () => {
+    if (!form.reportValidity()) return;
+    try {
+      const initial = readValues("omni");
+      globalThis.JointspaceSketch.open(initial, (sketch) => {
+        project.values.omni = { ...initial, layout: "custom", sketch };
+        loadWorkspace();
+      });
+    } catch (error) { notice(error.message); }
+  });
   get("reset").addEventListener("click", () => {
     project.values[activeKey()] = defaults(activeKey());
     loadWorkspace();

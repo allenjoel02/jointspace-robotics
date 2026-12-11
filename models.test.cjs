@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { models, presets, catalog, defaults, validate, spice, loadCatalogMotor } = require("./models");
+const { models, presets, catalog, defaults, validate, spice, loadCatalogMotor, sketchTemplate } = require("./models");
 
 function near(actual, expected, tolerance = 1e-8) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `Expected ${actual} ≈ ${expected}`);
@@ -106,6 +106,25 @@ test("four-wheel X-drive rotates in place and reports when gearing exceeds the m
   near(frame.heading, 360);
   for (const key of ["wheel1", "wheel2", "wheel3", "wheel4"]) near(frame[key], 10 * p.mount / p.radius);
   assert.match(result.notice, /exceeds the motor RPM limit/);
+});
+
+test("the custom sketch changes wheel commands using individual positions and angles", () => {
+  const sketch = sketchTemplate("4", 90);
+  sketch.wheels[0] = { x: 100, y: 50, angle: 90 };
+  const p = validate("omni", { ...defaults("omni"), layout: "custom", sketch,
+    forward1: .2, lateral1: .3, yaw1: 30, radius: .0175 });
+  const { frames, geometry } = models.omni.run(p);
+  near(frames[0].wheel1, (.3 + .1 * Math.PI / 6) / .0175 * 60 / (2 * Math.PI));
+  near(geometry.wheels[0].x, .1);
+  near(geometry.wheels[0].y, .05);
+  assert.deepEqual(validate("omni", JSON.parse(JSON.stringify(p))), p);
+});
+
+test("parallel wheel sketches cannot produce three independent motions", () => {
+  const p = { ...defaults("omni"), layout: "custom", sketch: sketchTemplate("3", 90) };
+  p.sketch.wheels.forEach((wheel) => { wheel.angle = 0; });
+  assert.throws(() => models.omni.run(p), /independent forward, sideways, and turning/);
+  assert.throws(() => validate("omni", { layout: "custom" }), /three or four wheels/);
 });
 
 test("DC-link model starts discharged, settles to the series drop, and exports component values", () => {
