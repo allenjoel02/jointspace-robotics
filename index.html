@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Planar robotics simulation, motion plotting, and motor-drive sizing.">
+  <title>Jointspace · Robotics Workbench</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="models.js"></script>
+  <script defer src="view.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="./"><span class="brand-icon" aria-hidden="true">⊞</span> jointspace<span class="brand-period">.</span></a>
+    <span class="subtitle">Robotics workbench</span>
+    <div class="project-actions">
+      <button id="import" class="quiet">Import project</button>
+      <button id="save">Save project</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <main>
+    <div class="workspace-tabs" role="group" aria-label="Workspace">
+      <button data-mode="motion" aria-pressed="true">Kinematics</button>
+      <button data-mode="motor" aria-pressed="false">Motor &amp; FOC</button>
+      <button data-mode="bus" aria-pressed="false">Power circuit</button>
+    </div>
+    <div class="workspace">
+      <aside class="panel control-panel" aria-labelledby="settings-heading">
+        <div class="panel-heading"><h2 id="settings-heading">Model setup</h2><button class="quiet small" id="reset">Reset</button></div>
+        <form id="settings">
+          <div id="selector"></div>
+          <div id="fields"></div>
+          <div id="setup-note" class="setup-note"></div>
+          <button type="submit" id="run" class="primary">Run simulation</button>
+        </form>
+      </aside>
+      <div class="main-panel">
+        <div class="work-heading">
+          <div><h1 id="title">Planar arm</h1><p id="description"></p></div>
+          <div class="exports"><button id="csv">Export CSV</button><button id="spice" hidden>Export SPICE</button></div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <section id="view-panel" class="panel view-panel" aria-labelledby="view-heading">
+          <div class="panel-heading"><h2 id="view-heading">Motion preview</h2><span id="view-units" class="muted">Top view · meters</span></div>
+          <div id="view-body">
+            <canvas id="scene" role="img" aria-label="Planar model and its simulated trajectory"></canvas>
+            <div id="circuit" hidden></div>
+          </div>
+          <div id="transport" class="transport">
+            <button id="play" aria-label="Play simulation">▶ Play</button>
+            <input type="range" id="scrub" min="0" max="1" value="0" aria-label="Simulation time">
+            <output id="time" for="scrub">0.00 s</output>
+          </div>
+        </section>
+        <div id="notice" class="notice" role="status" hidden></div>
+        <section class="panel plot-panel" aria-labelledby="plot-heading">
+          <div class="panel-heading"><h2 id="plot-heading">Time plots</h2><select id="plot-choice" aria-label="Plot series"></select></div>
+          <canvas id="plot" role="img" aria-label="Time series for the selected simulation quantities"></canvas>
+          <div id="legend" class="legend"></div>
+        </section>
+        <details class="panel model-notes"><summary>Model assumptions</summary><div id="model-notes"></div></details>
+      </div>
+    </div>
+  </main>
+  <footer><span>Jointspace</span><span>Project data stays in this browser unless you export it.</span></footer>
+</body>
+</html>
